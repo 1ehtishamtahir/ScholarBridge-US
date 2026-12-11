@@ -78,7 +78,7 @@ async def synthesize_interests_with_gemini(
     try:
         resp = await client.post(
             GEMINI_API_URL,
-            params={"key": api_key.strip()},
+            headers={"x-goog-api-key": api_key.strip()},
             json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.3, "maxOutputTokens": 260},

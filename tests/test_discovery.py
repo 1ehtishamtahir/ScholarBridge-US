@@ -43,7 +43,7 @@ async def test_university_discovery_prioritizes_verified_cs_faculty_and_links_al
     )
 
     def csr_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("country-info.csv"):
+        if request.url.path.endswith(("institutions.csv", "country-info.csv")):
             return httpx.Response(200, text=country_csv)
         return httpx.Response(200, text=faculty_csv)
 
@@ -114,3 +114,69 @@ async def test_openalex_likely_faculty_toggle_and_topic_discovery(db):
         unfiltered = await discovery.discover_by_topic(topic="computer vision", likely_faculty_only=False)
         names = {p["name"] for p in unfiltered["professors"]}
         assert {"Prof Senior", "Alex Student"} <= names
+
+
+@pytest.mark.asyncio
+async def test_topic_discovery_with_state_filters_to_state_institutions(db):
+    # Review I4
+    seen_work_urls: list[str] = []
+
+    def oa_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/institutions"):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": "https://openalex.org/I63966007",
+                            "display_name": "Massachusetts Institute of Technology",
+                            "homepage_url": "https://web.mit.edu",
+                            "works_count": 300000,
+                            "geo": {"city": "Cambridge", "region": "Massachusetts"},
+                        }
+                    ]
+                },
+            )
+        seen_work_urls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": "https://openalex.org/W_CA",
+                        "title": "Out of State Work",
+                        "publication_year": 2025,
+                        "cited_by_count": 10,
+                        "topics": [{"display_name": "Vision"}],
+                        "authorships": [
+                            {
+                                "author_position": "last",
+                                "author": {"id": "https://openalex.org/A_CA", "display_name": "Cal Prof"},
+                                "institutions": [{"id": "https://openalex.org/I97018004", "display_name": "Stanford University", "country_code": "US"}],
+                            }
+                        ],
+                    },
+                    {
+                        "id": "https://openalex.org/W_MA",
+                        "title": "In State Work",
+                        "publication_year": 2025,
+                        "cited_by_count": 10,
+                        "topics": [{"display_name": "Vision"}],
+                        "authorships": [
+                            {
+                                "author_position": "last",
+                                "author": {"id": "https://openalex.org/A_MA", "display_name": "MIT Prof"},
+                                "institutions": [{"id": "https://openalex.org/I63966007", "display_name": "Massachusetts Institute of Technology", "country_code": "US"}],
+                            }
+                        ],
+                    },
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(oa_handler)) as oa_http:
+        discovery = DiscoveryService(db, OpenAlexClient(db, http_client=oa_http))
+        res = await discovery.discover_by_topic(topic="vision", state="MA", likely_faculty_only=True)
+    assert any("I63966007" in u for u in seen_work_urls)
+    assert [p["name"] for p in res["professors"]] == ["MIT Prof"]
+

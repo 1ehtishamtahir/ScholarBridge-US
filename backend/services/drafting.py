@@ -19,6 +19,8 @@ TEMPLATE_TYPES: tuple[str, ...] = (
 
 def _salutation_name(full_name: str) -> str:
     cleaned = re.sub(r"^(?:Prof\.?|Professor|Dr\.?)\s+", "", (full_name or "").strip(), flags=re.IGNORECASE)
+    # Strip trailing DBLP disambiguation numbers and generational suffixes
+    cleaned = re.sub(r"(?:,?\s+(?:Jr\.?|Sr\.?|II|III|IV|Ph\.?D\.?|\d{4}))+$", "", cleaned, flags=re.IGNORECASE).strip()
     parts = cleaned.split()
     return parts[-1] if parts else "Professor"
 
@@ -226,7 +228,7 @@ async def generate_gemini_draft(
     try:
         resp = await client.post(
             GEMINI_API_URL,
-            params={"key": api_key.strip()},
+            headers={"x-goog-api-key": api_key.strip()},
             json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {

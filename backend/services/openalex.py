@@ -184,25 +184,21 @@ class OpenAlexClient:
         per_page: int = 25,
     ) -> list[dict[str, Any]]:
         filters = ["country_code:US", "type:education"]
+        target_state = state.strip().upper() if state and state.strip().upper() in US_STATES else None
+        if target_state:
+            filters.append(f"geo.region:{US_STATES[target_state]}")
         params: dict[str, Any] = {
             "filter": ",".join(filters),
             "per-page": min(max(per_page, 1), 50),
             "sort": "works_count:desc",
         }
-        search_terms = []
         if query.strip():
-            search_terms.append(query.strip())
-        if state and state.upper() in US_STATES and not query.strip():
-            search_terms.append(US_STATES[state.upper()])
-        if search_terms:
-            params["search"] = " ".join(search_terms)
+            params["search"] = query.strip()
 
         data = await self._get("/institutions", params, ttl_days=CACHE_TTL_DAYS["institutions"])
         items = [_parse_institution(item) for item in (data.get("results") or [])]
-        if state and state.upper() in US_STATES:
-            target = state.upper()
-            filtered = [i for i in items if i["state"] == target]
-            return filtered if filtered else items
+        if target_state:
+            return [i for i in items if i["state"] == target_state]
         return items
 
     async def resolve_institution(self, name: str) -> dict[str, Any] | None:
@@ -214,6 +210,7 @@ class OpenAlexClient:
     async def search_cs_works(
         self,
         institution_id: str | None = None,
+        institution_ids: list[str] | None = None,
         topic_query: str | None = None,
         state: str | None = None,
         since_year: int = 2020,
@@ -226,6 +223,11 @@ class OpenAlexClient:
         ]
         if institution_id:
             filters.append(f"authorships.institutions.id:{short_openalex_id(institution_id)}")
+        elif institution_ids:
+            short_ids = [short_openalex_id(i) for i in institution_ids if i]
+            short_ids = [i for i in short_ids if i][:20]
+            if short_ids:
+                filters.append("authorships.institutions.id:" + "|".join(short_ids))
         params: dict[str, Any] = {
             "filter": ",".join(filters),
             "per-page": min(max(per_page, 1), 50),

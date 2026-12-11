@@ -140,3 +140,53 @@ async def test_gemini_draft_parses_json_response():
     assert draft["generation_mode"] == "gemini"
     assert "Spatial Reasoning" in draft["subject"]
     assert "SpatialVLM" in draft["body"]
+
+
+def test_salutation_strips_dblp_and_generational_suffixes():
+    # Review I2
+    draft = generate_template_draft(
+        professor={"name": "Aaron Roth 0001", "university_name": "UPenn"},
+        papers=[],
+        student={"full_name": "Ali"},
+    )
+    assert "Dear Prof. Roth," in draft["body"]
+    assert "0001" not in draft["body"]
+
+    draft2 = generate_template_draft(
+        professor={"name": "John Smith Jr.", "university_name": "MIT"},
+        papers=[],
+        student={"full_name": "Ali"},
+    )
+    assert "Dear Prof. Smith," in draft2["body"]
+
+
+@pytest.mark.asyncio
+async def test_gemini_draft_passes_key_in_header_not_query_param():
+    # Review I6
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["query"] = str(request.url.query)
+        seen["header"] = request.headers.get("x-goog-api-key")
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": '{"subject": "S", "body": "B"}'}]}}
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await generate_gemini_draft(
+            professor={"name": "Jane Doe", "university_name": "MIT"},
+            papers=[],
+            student={},
+            template_type="funded_phd_ms",
+            tone="professional",
+            api_key="super-secret-gemini-key",
+            http_client=client,
+        )
+    assert "super-secret-gemini-key" not in seen["query"]
+    assert seen["header"] == "super-secret-gemini-key"
+

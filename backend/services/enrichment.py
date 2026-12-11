@@ -20,8 +20,13 @@ from backend.services.discovery import DiscoveryService, format_professor_summar
 from backend.services.interests import synthesize_interests_deterministic
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,12}\b")
-OBFUSCATED_EMAIL_RE = re.compile(
-    r"\b([A-Za-z0-9._%+\-]+)\s*(?:\[at\]|\(at\)|\s+at\s+)\s*([A-Za-z0-9.\-]+(?:\s*(?:\[dot\]|\(dot\)|\s+dot\s+|\.)\s*[A-Za-z0-9.\-]+)+)",
+# Matches either bracketed/parenthesized [at]/(at) with dots OR plain " at " strictly with obfuscated [dot]/(dot)/" dot "
+OBFUSCATED_BRACKETED_AT_RE = re.compile(
+    r"\b([A-Za-z0-9._%+\-]+)\s*(?:\[at\]|\(at\))\s*([A-Za-z0-9.\-]+(?:\s*(?:\[dot\]|\(dot\)|\s+dot\s+|\.)\s*[A-Za-z0-9.\-]+)+)",
+    re.IGNORECASE,
+)
+OBFUSCATED_WORD_AT_DOT_RE = re.compile(
+    r"\b([A-Za-z0-9._%+\-]+)\s+at\s+([A-Za-z0-9\-]+(?:\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*[A-Za-z0-9\-]+)+)",
     re.IGNORECASE,
 )
 SCHOLAR_ID_RE = re.compile(r"scholar\.google\.[a-z.]+/citations\?[^\s\"'<>]*user=([A-Za-z0-9_-]{6,32})", re.IGNORECASE)
@@ -105,14 +110,15 @@ def extract_contacts_from_html(html: str, page_url: str) -> dict[str, Any]:
         if _is_valid_academic_or_personal_email(match):
             raw_emails.append(match.lower())
 
-    for user_part, domain_part in OBFUSCATED_EMAIL_RE.findall(text):
-        normalized_domain = re.sub(
-            r"\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*", ".", domain_part, flags=re.IGNORECASE
-        )
-        normalized_domain = re.sub(r"\s+", "", normalized_domain).strip(".")
-        candidate = f"{user_part.strip()}@{normalized_domain}".lower()
-        if _is_valid_academic_or_personal_email(candidate):
-            raw_emails.append(candidate)
+    for regex in (OBFUSCATED_BRACKETED_AT_RE, OBFUSCATED_WORD_AT_DOT_RE):
+        for user_part, domain_part in regex.findall(text):
+            normalized_domain = re.sub(
+                r"\s*(?:\[dot\]|\(dot\)|\s+dot\s+)\s*", ".", domain_part, flags=re.IGNORECASE
+            )
+            normalized_domain = re.sub(r"\s+", "", normalized_domain).strip(".")
+            candidate = f"{user_part.strip()}@{normalized_domain}".lower()
+            if _is_valid_academic_or_personal_email(candidate):
+                raw_emails.append(candidate)
 
     if not scholar_id:
         m = SCHOLAR_ID_RE.search(html)
@@ -160,10 +166,16 @@ def extract_contacts_from_html(html: str, page_url: str) -> dict[str, Any]:
 def extract_domain(url: str | None) -> str | None:
     if not url:
         return None
-    netloc = urlparse(url).netloc.lower()
+    netloc = urlparse(url).netloc.lower().split(":", 1)[0]
     if netloc.startswith("www."):
         netloc = netloc[4:]
-    return netloc or None
+    if not netloc:
+        return None
+    parts = [p for p in netloc.split(".") if p]
+    # Normalize US university subdomains (e.g. web.mit.edu, eecs.berkeley.edu -> mit.edu, berkeley.edu)
+    if len(parts) >= 2 and parts[-1] == "edu":
+        return ".".join(parts[-2:])
+    return netloc
 
 
 def build_fallback_search_links(

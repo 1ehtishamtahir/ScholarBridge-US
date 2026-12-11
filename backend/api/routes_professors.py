@@ -96,29 +96,40 @@ async def update_professor_manual(
     if not data:
         return _attach_draft_urls(services.enrichment.build_professor_detail(professor_id))
 
-    # Automatically keep scholar_url synced when scholar_id is edited manually
+    # Automatically keep scholar_url synced when scholar_id actually changed
     if "scholar_id" in data and "scholar_url" not in data:
-        sid = (data["scholar_id"] or "").strip()
-        data["scholar_url"] = f"https://scholar.google.com/citations?user={sid}" if sid else None
+        sid = (data["scholar_id"] or "").strip() or None
+        existing_sid = (row.get("scholar_id") or "").strip() or None
+        if sid != existing_sid:
+            data["scholar_url"] = f"https://scholar.google.com/citations?user={sid}" if sid else None
 
     prov = json.loads(row.get("provenance_json") or "{}")
-    for field in MANUAL_PROVENANCE_FIELDS:
-        if field in data:
-            val = data[field]
-            if val is not None and str(val).strip() != "":
+    changed_data: dict[str, object] = {}
+    for field, val in data.items():
+        if field in MANUAL_PROVENANCE_FIELDS:
+            norm_val = (str(val).strip() or None) if val is not None else None
+            existing_val = (str(row.get(field)).strip() or None) if row.get(field) is not None else None
+            if norm_val == existing_val:
+                continue
+            changed_data[field] = norm_val
+            if norm_val is not None:
                 prov[field] = {"source": "manual", "url": None}
             else:
                 prov.pop(field, None)
-                data[field] = None
+        else:
+            changed_data[field] = val
 
-    data["provenance_json"] = json.dumps(prov)
-    data["updated_at"] = utc_now_iso()
+    if not changed_data:
+        return _attach_draft_urls(services.enrichment.build_professor_detail(professor_id))
 
-    set_clause = ", ".join(f"{k} = ?" for k in data)
+    changed_data["provenance_json"] = json.dumps(prov)
+    changed_data["updated_at"] = utc_now_iso()
+
+    set_clause = ", ".join(f"{k} = ?" for k in changed_data)
     with services.db.connect() as conn:
         conn.execute(
             f"UPDATE professors SET {set_clause} WHERE id = ?",
-            list(data.values()) + [professor_id],
+            list(changed_data.values()) + [professor_id],
         )
 
     return _attach_draft_urls(services.enrichment.build_professor_detail(professor_id))
@@ -153,7 +164,10 @@ async def summarize_professor_interests(request: Request, professor_id: int) -> 
             )
             mode = "gemini"
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Gemini request failed: {exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gemini request failed ({type(exc).__name__}). Verify your Gemini API key and quota.",
+            ) from exc
     else:
         summary = synthesize_interests_deterministic(topics, papers)
 

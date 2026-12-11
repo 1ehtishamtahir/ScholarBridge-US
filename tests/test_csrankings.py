@@ -119,3 +119,49 @@ async def test_university_alias_normalization_and_sync_preserves_manual_edits(db
         prof_after = conn.execute("SELECT * FROM professors WHERE name = 'Regina Barzilay'").fetchone()
         assert prof_after["homepage_url"] == "https://custom.mit.edu"
         assert prof_after["pipeline_status"] == "shortlisted"
+
+
+@pytest.mark.asyncio
+async def test_sync_fetches_institutions_csv_strips_dblp_suffix_handles_extra_commas_and_inst_aliases(db):
+    # Review C1, C2, I2, I7
+    assert normalize_university_name("Massachusetts Inst. of Technology") == normalize_university_name(
+        "Massachusetts Institute of Technology"
+    )
+    assert normalize_university_name("California Inst. of Technology") == normalize_university_name(
+        "California Institute of Technology"
+    )
+    assert normalize_university_name("NJIT") == normalize_university_name(
+        "New Jersey Institute of Technology"
+    )
+
+    inst_csv = (
+        "institution,region,countryabbrv,homepage\n"
+        "Massachusetts Inst. of Technology,northamerica,us,https://www.csail.mit.edu\n"
+        "Bad,Extra,Columns,Here,Oops,Malformed\n"
+    )
+    faculty_csv = (
+        "name,affiliation,homepage,scholarid\n"
+        "Aaron Roth 0001,Massachusetts Inst. of Technology,https://mit.edu/~aroth,abc123XYZ\n"
+    )
+    requested_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        if request.url.path.endswith("institutions.csv"):
+            return httpx.Response(200, text=inst_csv)
+        if request.url.path.endswith("csrankings.csv"):
+            return httpx.Response(200, text=faculty_csv)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        stats = await sync_csrankings(db, client=client)
+
+    assert any(p.endswith("institutions.csv") for p in requested_paths)
+    assert stats["universities_synced"] == 1
+    assert stats["faculty_synced"] == 1
+    with db.connect() as conn:
+        u = conn.execute("SELECT * FROM universities").fetchone()
+        assert u["homepage_url"] == "https://www.csail.mit.edu"
+        p = conn.execute("SELECT * FROM professors").fetchone()
+        assert p["name"] == "Aaron Roth"  # trailing 0001 stripped
+

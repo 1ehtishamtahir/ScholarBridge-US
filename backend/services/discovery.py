@@ -274,10 +274,12 @@ class DiscoveryService:
         self,
         works: list[dict[str, Any]],
         target_institution_id: str | None = None,
+        allowed_institution_ids: set[str] | None = None,
         likely_faculty_only: bool = True,
     ) -> list[dict[str, Any]]:
         authors: dict[str, dict[str, Any]] = {}
         target_short = short_openalex_id(target_institution_id) if target_institution_id else None
+        allowed_short = {short_openalex_id(i) for i in allowed_institution_ids if i} if allowed_institution_ids else None
 
         for work in works:
             work_topics = work.get("topics") or []
@@ -295,6 +297,10 @@ class DiscoveryService:
                     inst_id = short_openalex_id(inst.get("id"))
                     if target_short:
                         if inst_id == target_short:
+                            matched_inst = inst
+                            break
+                    elif allowed_short is not None:
+                        if inst_id in allowed_short:
                             matched_inst = inst
                             break
                     elif (inst.get("country_code") or "").upper() == "US":
@@ -459,13 +465,24 @@ class DiscoveryService:
             return {"topic": "", "professors": [], "source_breakdown": {"verified_cs_faculty": 0, "openalex_researchers": 0}}
 
         inst_oa_id = None
+        state_inst_ids: list[str] | None = None
         if university_id is not None:
             univ = self.db.get_university(university_id)
             if univ:
                 inst_oa_id = univ.get("openalex_id")
+        elif state:
+            state_univs = await self.search_universities(query="", state=state, limit=20)
+            state_inst_ids = [u["openalex_id"] for u in state_univs if u.get("openalex_id")]
+            if not state_inst_ids:
+                return {
+                    "topic": clean_topic,
+                    "professors": [],
+                    "source_breakdown": {"verified_cs_faculty": 0, "openalex_researchers": 0},
+                }
 
         works = await self.openalex.search_cs_works(
             institution_id=inst_oa_id,
+            institution_ids=state_inst_ids,
             topic_query=clean_topic,
             state=state,
             per_page=50,
@@ -473,6 +490,7 @@ class DiscoveryService:
         oa_authors = self._extract_authors_from_works(
             works,
             target_institution_id=inst_oa_id,
+            allowed_institution_ids=set(state_inst_ids) if state_inst_ids else None,
             likely_faculty_only=likely_faculty_only,
         )
 
@@ -513,7 +531,7 @@ class DiscoveryService:
                 continue
             if verified_only and row["source_type"] != "csrankings":
                 continue
-            if state and row.get("university_state") and row["university_state"].upper() != state.upper():
+            if state and (row.get("university_state") or "").upper() != state.strip().upper():
                 continue
             seen_ids.add(pid)
             profs.append(format_professor_summary(row))

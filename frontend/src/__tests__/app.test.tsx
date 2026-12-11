@@ -183,7 +183,13 @@ describe('ScholarBridge US App', () => {
       expect(screen.getByRole('button', { name: /Copy Email/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Open in Gmail/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Open in Mail App/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /Download \.eml/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Download \.eml/i })).toBeInTheDocument();
     });
+
+    // Review I5: editing subject updates Gmail link live before clicking Save
+    const subjectInput = screen.getByDisplayValue('Prospective MS Student — Molecular AI');
+    fireEvent.change(subjectInput, { target: { value: 'Live Edited Subject' } });
+    const gmailLink = screen.getByRole('link', { name: /Open in Gmail/i });
+    expect(gmailLink.getAttribute('href')).toContain('Live%20Edited%20Subject');
   });
 });

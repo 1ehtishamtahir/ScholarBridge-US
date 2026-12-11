@@ -85,9 +85,31 @@ export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
   if (professorId === null) return null;
 
   const handleSave = async () => {
+    if (!detail) return;
     setSaving(true);
     try {
-      const updated = await api.updateProfessor(professorId, form);
+      const diff: Record<string, unknown> = {};
+      const initial: Record<string, string> = {
+        email: detail.email || '',
+        phone_office: detail.phone_office || '',
+        homepage_url: detail.homepage_url || '',
+        orcid: detail.orcid || '',
+        scholar_id: detail.scholar_id || '',
+        linkedin_url: detail.linkedin_url || '',
+        department: detail.department || '',
+        title: detail.title || '',
+        pipeline_status: detail.pipeline_status,
+        notes: detail.notes || '',
+      };
+      for (const [k, v] of Object.entries(form)) {
+        if (v !== initial[k]) {
+          diff[k] = v;
+        }
+      }
+      const updated =
+        Object.keys(diff).length > 0
+          ? await api.updateProfessor(professorId, diff)
+          : detail;
       setDetail(updated);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed to save edits');

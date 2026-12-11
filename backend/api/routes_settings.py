@@ -73,7 +73,7 @@ async def test_gemini_key(request: Request) -> dict:
         async with httpx.AsyncClient(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
             resp = await client.post(
                 GEMINI_API_URL,
-                params={"key": key},
+                headers={"x-goog-api-key": key},
                 json={
                     "contents": [{"parts": [{"text": "Reply with OK."}]}],
                     "generationConfig": {"maxOutputTokens": 10},
@@ -81,7 +81,10 @@ async def test_gemini_key(request: Request) -> dict:
             )
             resp.raise_for_status()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Gemini key test failed: {exc}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini key test failed ({type(exc).__name__}). Please verify your key.",
+        ) from exc
     return {"ok": True, "message": "Free Gemini API key is working."}
 
 

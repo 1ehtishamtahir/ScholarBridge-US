@@ -117,3 +117,32 @@ async def test_openalex_get_author_works_reconstructs_abstracts(db):
         assert works[0]["abstract"] == "Fast attention."
         assert works[0]["venue"] == "NeurIPS"
         assert works[1]["abstract"] == ""
+
+
+@pytest.mark.asyncio
+async def test_state_search_uses_geo_region_filter_and_does_not_leak_other_states(db):
+    # Review I4
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": "https://openalex.org/I99",
+                        "display_name": "Texas Tech University",
+                        "geo": {"city": "Lubbock", "region": "Texas"},
+                        "works_count": 50000,
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        oa = OpenAlexClient(db, http_client=http_client)
+        res = await oa.search_us_universities(query="", state="MA")
+    assert any("geo.region%3AMassachusetts" in u or "geo.region:Massachusetts" in u for u in seen_urls)
+    assert res == []  # Out-of-state Texas result must NOT leak when state="MA"
+

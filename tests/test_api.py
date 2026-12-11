@@ -120,3 +120,40 @@ def test_invalid_pipeline_status_and_batch_limit(api_client):
         client.post("/api/professors/batch-enrich", json={"professor_ids": list(range(25))}).status_code
         == 400
     )
+
+
+def test_patch_unchanged_fields_preserves_provenance_and_empty_paper_ids_respected(api_client, tmp_path):
+    # Review I3, I5, and SPA /api 404 (Minor #5 upgraded)
+    client, p_id = api_client
+    # Seed csrankings provenance on scholar_id & homepage_url
+    resp = client.patch(
+        f"/api/professors/{p_id}",
+        json={
+            "scholar_id": "abc123XYZ",  # unchanged from seeded row
+            "homepage_url": "https://people.csail.mit.edu/regina/",  # unchanged
+            "notes": "Updated note only",
+        },
+    )
+    assert resp.status_code == 200
+    assert "scholar_id" not in resp.json()["provenance"]  # Not marked manual since unchanged
+    assert "homepage_url" not in resp.json()["provenance"]
+
+    # Passing explicit paper_ids=[] must generate a topic-fallback draft citing 0 papers
+    draft = client.post(
+        f"/api/professors/{p_id}/drafts/generate",
+        json={"template_type": "funded_phd_ms", "paper_ids": []},
+    )
+    assert draft.status_code == 200
+    assert draft.json()["paper_ids"] == []
+    assert "Molecular Property Prediction" not in draft.json()["body"]
+
+    # SPA catch-all must return 404 JSON for unknown /api/* paths even when static_dir exists
+    static_dir = tmp_path / "dist"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html>App</html>")
+    app_with_static = create_app(db_path=tmp_path / "spa.db", static_dir=static_dir)
+    with TestClient(app_with_static) as spa_client:
+        missing_api = spa_client.get("/api/does-not-exist")
+        assert missing_api.status_code == 404
+        assert missing_api.headers["content-type"].startswith("application/json")
+

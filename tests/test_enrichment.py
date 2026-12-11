@@ -173,3 +173,20 @@ async def test_batch_enrich_rejects_over_20_professors(db):
     enricher = EnrichmentService(db, DiscoveryService(db, oa))
     with pytest.raises(ValueError, match="20"):
         await enricher.batch_enrich(list(range(1, 22)))
+
+
+def test_prose_with_at_does_not_fabricate_emails_and_domain_normalizes_edu_subdomains():
+    # Review I1 & I8
+    from backend.services.enrichment import extract_domain
+
+    html = """
+    <html><body>
+      <p>Visit our lab at cs.stanford.edu and datasets available at mit.edu.</p>
+      <p>Email me: realprof [at] cs [dot] stanford [dot] edu</p>
+    </body></html>
+    """
+    res = extract_contacts_from_html(html, "https://cs.stanford.edu/~realprof")
+    assert res["emails"] == ["realprof@cs.stanford.edu"]
+    assert extract_domain("https://web.mit.edu/about") == "mit.edu"
+    assert extract_domain("https://www.eecs.berkeley.edu/") == "berkeley.edu"
+

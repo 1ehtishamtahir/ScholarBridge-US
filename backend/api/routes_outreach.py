@@ -88,7 +88,7 @@ async def generate_draft(
         raise HTTPException(status_code=404, detail="Professor not found")
 
     all_papers = services.db.get_professor_papers(professor_id)
-    if payload.paper_ids:
+    if payload.paper_ids is not None:
         id_set = set(payload.paper_ids)
         selected_papers = [p for p in all_papers if p["id"] in id_set]
     else:
@@ -114,7 +114,8 @@ async def generate_draft(
             )
         except Exception as exc:
             raise HTTPException(
-                status_code=502, detail=f"Gemini drafting failed: {exc}"
+                status_code=502,
+                detail=f"Gemini drafting failed ({type(exc).__name__}). Verify your Gemini API key and quota.",
             ) from exc
     else:
         draft_data = generate_template_draft(

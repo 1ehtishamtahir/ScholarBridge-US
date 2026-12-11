@@ -77,9 +77,13 @@ def create_app(
 
         @app.get("/{full_path:path}")
         async def serve_spa(full_path: str):
-            candidate = dist_path / full_path
-            if full_path and candidate.is_file():
-                return FileResponse(candidate)
+            if full_path == "api" or full_path.startswith("api/"):
+                return JSONResponse({"detail": "API route not found"}, status_code=404)
+            dist_resolved = dist_path.resolve()
+            if full_path:
+                candidate = (dist_path / full_path).resolve()
+                if candidate.is_relative_to(dist_resolved) and candidate.is_file():
+                    return FileResponse(candidate)
             if index_file.is_file():
                 return FileResponse(index_file)
             return JSONResponse({"detail": "Frontend build not found"}, status_code=404)

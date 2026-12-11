@@ -148,7 +148,7 @@ class StudentProfile(BaseModel):
 class DraftRequest(BaseModel):
     template_type: TemplateType = "funded_phd_ms"
     tone: Literal["professional", "concise", "enthusiastic"] = "professional"
-    paper_ids: list[int] = Field(default_factory=list)
+    paper_ids: list[int] | None = None
     use_gemini: bool = False
 
 

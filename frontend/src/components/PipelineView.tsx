@@ -166,8 +166,35 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const gmailUrl = activeDraft?.gmail_url || '#';
-  const mailtoUrl = activeDraft?.mailto_url || '#';
+  const handleDownloadEml = async () => {
+    if (!activeDraft) return;
+    let draftId = activeDraft.id;
+    if (subject !== activeDraft.subject || body !== activeDraft.body) {
+      try {
+        const updated = await api.updateDraft(activeDraft.id, subject, body);
+        setActiveDraft(updated);
+        draftId = updated.id;
+      } catch (err) {
+        onError(err instanceof Error ? err.message : 'Failed to save draft before .eml export');
+        return;
+      }
+    }
+    const link = document.createElement('a');
+    link.href = `/api/drafts/${draftId}/eml`;
+    link.download = '';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const toAddr = (selectedDetail?.email || '').trim();
+  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+    toAddr
+  )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const safeMailtoBody = body.length <= 1500 ? body : `${body.slice(0, 1490)}\n...`;
+  const mailtoUrl = `mailto:${encodeURIComponent(toAddr)}?subject=${encodeURIComponent(
+    subject
+  )}&body=${encodeURIComponent(safeMailtoBody)}`;
 
   return (
     <div>
@@ -423,7 +450,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
                     {copied ? <Check size={14} /> : <Copy size={14} />}
                     {copied ? 'Copied!' : 'Copy Email'}
                   </button>
-                  {activeDraft && (
+                  {(activeDraft || body) && (
                     <>
                       <a
                         className="btn btn-primary btn-sm"
@@ -436,13 +463,15 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
                       <a className="btn btn-sm" href={mailtoUrl}>
                         <Mail size={14} /> Open in Mail App
                       </a>
-                      <a
-                        className="btn btn-sm"
-                        href={`/api/drafts/${activeDraft.id}/eml`}
-                        download
-                      >
-                        <Download size={14} /> Download .eml
-                      </a>
+                      {activeDraft && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void handleDownloadEml()}
+                        >
+                          <Download size={14} /> Download .eml
+                        </button>
+                      )}
                     </>
                   )}
                   <button
