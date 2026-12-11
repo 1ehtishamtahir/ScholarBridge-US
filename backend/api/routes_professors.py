@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+from fastapi import APIRouter, HTTPException, Request
+
+from backend.db import utc_now_iso
+from backend.models import BatchEnrichRequest, ProfessorManualUpdate
+from backend.services.drafting import build_gmail_compose_url, build_mailto_url
+from backend.services.interests import (
+    synthesize_interests_deterministic,
+    synthesize_interests_with_gemini,
+)
+
+router = APIRouter(prefix="/api/professors", tags=["professors"])
+
+MANUAL_PROVENANCE_FIELDS = (
+    "department",
+    "title",
+    "orcid",
+    "scholar_id",
+    "scholar_url",
+    "linkedin_url",
+    "homepage_url",
+    "email",
+    "phone_office",
+    "interest_summary",
+)
+
+
+def _attach_draft_urls(detail: dict) -> dict:
+    email = detail.get("email")
+    for draft in detail.get("drafts") or []:
+        draft["gmail_url"] = build_gmail_compose_url(email, draft["subject"], draft["body"])
+        draft["mailto_url"] = build_mailto_url(email, draft["subject"], draft["body"])
+    return detail
+
+
+@router.post("/batch-enrich")
+async def batch_enrich_professors(request: Request, body: BatchEnrichRequest) -> dict:
+    services = request.app.state.services
+    if len(body.professor_ids) > 20:
+        raise HTTPException(
+            status_code=400,
+            detail="Batch enrichment is limited to at most 20 professors at a time.",
+        )
+    results = []
+    for pid in body.professor_ids:
+        try:
+            res = await services.enrichment.enrich_professor(pid)
+            res["professor"] = _attach_draft_urls(res["professor"])
+            results.append(res)
+        except ValueError as exc:
+            results.append({"professor_id": pid, "error": str(exc)})
+    return {"results": results, "count": len(results)}
+
+
+@router.get("/{professor_id}")
+async def get_professor_detail(request: Request, professor_id: int) -> dict:
+    services = request.app.state.services
+    row = services.db.get_professor_row(professor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Professor not found")
+
+    # Auto-hydrate OpenAlex papers/topics if none cached yet
+    papers = services.db.get_professor_papers(professor_id)
+    if not papers:
+        try:
+            await services.discovery.hydrate_professor_academics(professor_id)
+            row = services.db.get_professor_row(professor_id) or row
+            papers = services.db.get_professor_papers(professor_id)
+            if not row.get("interest_summary") and papers:
+                topics = json.loads(row.get("topics_json") or "[]")
+                summary = synthesize_interests_deterministic(topics, papers)
+                with services.db.connect() as conn:
+                    conn.execute(
+                        "UPDATE professors SET interest_summary = ? WHERE id = ?",
+                        (summary, professor_id),
+                    )
+        except Exception:
+            pass
+
+    detail = services.enrichment.build_professor_detail(professor_id)
+    return _attach_draft_urls(detail)
+
+
+@router.patch("/{professor_id}")
+async def update_professor_manual(
+    request: Request, professor_id: int, payload: ProfessorManualUpdate
+) -> dict:
+    services = request.app.state.services
+    row = services.db.get_professor_row(professor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Professor not found")
+
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        return _attach_draft_urls(services.enrichment.build_professor_detail(professor_id))
+
+    # Automatically keep scholar_url synced when scholar_id is edited manually
+    if "scholar_id" in data and "scholar_url" not in data:
+        sid = (data["scholar_id"] or "").strip()
+        data["scholar_url"] = f"https://scholar.google.com/citations?user={sid}" if sid else None
+
+    prov = json.loads(row.get("provenance_json") or "{}")
+    for field in MANUAL_PROVENANCE_FIELDS:
+        if field in data:
+            val = data[field]
+            if val is not None and str(val).strip() != "":
+                prov[field] = {"source": "manual", "url": None}
+            else:
+                prov.pop(field, None)
+                data[field] = None
+
+    data["provenance_json"] = json.dumps(prov)
+    data["updated_at"] = utc_now_iso()
+
+    set_clause = ", ".join(f"{k} = ?" for k in data)
+    with services.db.connect() as conn:
+        conn.execute(
+            f"UPDATE professors SET {set_clause} WHERE id = ?",
+            list(data.values()) + [professor_id],
+        )
+
+    return _attach_draft_urls(services.enrichment.build_professor_detail(professor_id))
+
+
+@router.post("/{professor_id}/enrich")
+async def enrich_single_professor(request: Request, professor_id: int) -> dict:
+    services = request.app.state.services
+    try:
+        res = await services.enrichment.enrich_professor(professor_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    res["professor"] = _attach_draft_urls(res["professor"])
+    return res
+
+
+@router.post("/{professor_id}/summarize-interests")
+async def summarize_professor_interests(request: Request, professor_id: int) -> dict:
+    services = request.app.state.services
+    row = services.db.get_professor_row(professor_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Professor not found")
+
+    papers = services.db.get_professor_papers(professor_id)
+    topics = json.loads(row.get("topics_json") or "[]")
+    gemini_key = services.db.get_setting("gemini_api_key")
+    mode = "deterministic"
+    if gemini_key:
+        try:
+            summary = await synthesize_interests_with_gemini(
+                row["name"], topics, papers, api_key=gemini_key
+            )
+            mode = "gemini"
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Gemini request failed: {exc}") from exc
+    else:
+        summary = synthesize_interests_deterministic(topics, papers)
+
+    with services.db.connect() as conn:
+        conn.execute(
+            "UPDATE professors SET interest_summary = ?, updated_at = ? WHERE id = ?",
+            (summary, utc_now_iso(), professor_id),
+        )
+    return {"interest_summary": summary, "mode": mode}
