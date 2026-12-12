@@ -23,7 +23,18 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     let msg = `Request failed (${res.status})`;
     try {
       const err = await res.json();
-      if (err?.detail) msg = String(err.detail);
+      if (typeof err?.detail === 'string') {
+        msg = err.detail;
+      } else if (Array.isArray(err?.detail)) {
+        msg = err.detail
+          .map((item: { loc?: unknown[]; msg?: string }) => {
+            const field = Array.isArray(item?.loc) ? String(item.loc[item.loc.length - 1] ?? '') : '';
+            return field && item?.msg ? `${field}: ${item.msg}` : item?.msg || JSON.stringify(item);
+          })
+          .join('; ');
+      } else if (err?.detail) {
+        msg = JSON.stringify(err.detail);
+      }
     } catch {
       // keep default message
     }

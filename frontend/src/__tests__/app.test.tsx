@@ -227,4 +227,32 @@ describe('ScholarBridge US App', () => {
       expect(savedBody?.target_degree).toBe('MS');
     });
   });
+
+  it('formats FastAPI 422 validation detail arrays cleanly instead of [object Object]', async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/universities')) {
+        return new Response(
+          JSON.stringify({
+            detail: [
+              {
+                loc: ['query', 'limit'],
+                msg: 'Input should be less than or equal to 100',
+              },
+            ],
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return origFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    render(<App />);
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert.textContent).not.toContain('[object Object]');
+      expect(alert.textContent).toContain('Input should be less than or equal to 100');
+    });
+  });
 });
