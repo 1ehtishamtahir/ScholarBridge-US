@@ -24,11 +24,13 @@ async def search_universities(
     request: Request,
     q: str = Query(default=""),
     state: str | None = Query(default=None),
-    limit: int = Query(default=30, ge=1, le=100),
+    limit: int = Query(default=500, ge=1, le=5000),
+    page: int = Query(default=1, ge=1, le=50),
+    fetch_more: bool = Query(default=False),
 ) -> dict:
     services = request.app.state.services
     items = await services.discovery.search_universities(
-        query=q, state=state or None, limit=limit
+        query=q, state=state or None, limit=limit, page=page, fetch_more=fetch_more
     )
     return {"universities": items}
 

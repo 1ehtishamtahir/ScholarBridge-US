@@ -129,12 +129,14 @@ class DiscoveryService:
         self,
         query: str = "",
         state: str | None = None,
-        limit: int = 30,
+        limit: int = 500,
+        page: int = 1,
+        fetch_more: bool = False,
     ) -> list[dict[str, Any]]:
-        # Augment local DB from OpenAlex in one batched transaction
-        if query.strip() or state:
+        # Augment local DB from OpenAlex when querying, filtering by state, or paging for more US schools
+        if query.strip() or state or fetch_more:
             remote = await self.openalex.search_us_universities(
-                query=query, state=state, per_page=min(limit, 30)
+                query=query, state=state, per_page=100, page=page
             )
             if remote:
                 with self.db.connect() as conn:

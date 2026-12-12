@@ -181,3 +181,21 @@ def test_url_scheme_validation_cache_delete_and_hydration_warning(api_client):
     assert no_key_test.status_code == 400
 
 
+def test_universities_endpoint_returns_more_than_35_local_schools(api_client):
+    client, _ = api_client
+    db = client.app.state.services.db
+    with db.connect() as conn:
+        for i in range(60):
+            conn.execute(
+                """
+                INSERT INTO universities (name, normalized_name, state, has_verified_cs_roster)
+                VALUES (?, ?, 'CA', 1)
+                """,
+                (f"US Test University {i}", f"us test university {i}"),
+            )
+    resp = client.get("/api/universities")
+    assert resp.status_code == 200
+    assert len(resp.json()["universities"]) >= 61
+
+
+

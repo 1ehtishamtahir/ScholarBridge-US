@@ -185,7 +185,8 @@ class OpenAlexClient:
         self,
         query: str = "",
         state: str | None = None,
-        per_page: int = 25,
+        per_page: int = 100,
+        page: int = 1,
     ) -> list[dict[str, Any]]:
         filters = ["country_code:US", "type:education"]
         target_state = state.strip().upper() if state and state.strip().upper() in US_STATES else None
@@ -197,7 +198,8 @@ class OpenAlexClient:
                 filters.append(f"geo.region:{region_name}")
         params: dict[str, Any] = {
             "filter": ",".join(filters),
-            "per-page": min(max(per_page, 1), 50),
+            "per-page": min(max(per_page, 1), 100),
+            "page": max(page, 1),
             "sort": "works_count:desc",
         }
         if query.strip():

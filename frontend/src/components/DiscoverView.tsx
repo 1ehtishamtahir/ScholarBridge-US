@@ -31,6 +31,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [univQuery, setUnivQuery] = useState('');
   const [univState, setUnivState] = useState('');
   const [universities, setUniversities] = useState<University[]>([]);
+  const [remotePage, setRemotePage] = useState(0);
   const [selectedUniv, setSelectedUniv] = useState<University | null>(null);
   const [sourceMode, setSourceMode] = useState<'hybrid' | 'verified_only' | 'openalex_only'>('hybrid');
   const [univKeyword, setUnivKeyword] = useState('');
@@ -53,11 +54,22 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [batchLoading, setBatchLoading] = useState(false);
 
-  const loadUniversities = async (q = univQuery, st = univState) => {
+  const loadUniversities = async (
+    q = univQuery,
+    st = univState,
+    opts?: { page?: number; fetchMore?: boolean }
+  ) => {
     setLoadingUnivs(true);
     try {
-      const res = await api.searchUniversities(q, st);
+      const nextPage = opts?.page ?? 1;
+      const didRemote = Boolean(q.trim() || st || opts?.fetchMore);
+      const res = await api.searchUniversities(q, st, {
+        page: nextPage,
+        fetchMore: opts?.fetchMore,
+        limit: Math.max(500, nextPage * 100 + 300),
+      });
       setUniversities(res.universities);
+      setRemotePage(didRemote ? nextPage : 0);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed to search universities');
     } finally {
@@ -334,6 +346,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     )}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ marginTop: '0.35rem' }}
+                  disabled={loadingUnivs}
+                  onClick={() =>
+                    void loadUniversities(univQuery, univState, {
+                      page: remotePage + 1,
+                      fetchMore: true,
+                    })
+                  }
+                >
+                  {loadingUnivs ? 'Loading...' : 'Load More US Universities (OpenAlex +100)'}
+                </button>
               </div>
             )}
           </div>

@@ -35,11 +35,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getStates: () => request<{ states: USState[] }>('/api/states'),
 
-  searchUniversities: (q: string, state: string) => {
+  searchUniversities: (q: string, state: string, opts?: { page?: number; fetchMore?: boolean; limit?: number }) => {
     const params = new URLSearchParams();
     if (q.trim()) params.set('q', q.trim());
     if (state) params.set('state', state);
-    params.set('limit', '35');
+    params.set('limit', String(opts?.limit ?? 500));
+    if (opts?.page && opts.page > 1) params.set('page', String(opts.page));
+    if (opts?.fetchMore) params.set('fetch_more', 'true');
     return request<{ universities: University[] }>(`/api/universities?${params.toString()}`);
   },
 
