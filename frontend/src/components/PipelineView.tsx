@@ -20,6 +20,7 @@ import type {
 interface PipelineViewProps {
   initialProfessorId: number | null;
   initialPaperIds: number[];
+  onConsumedInitial?: () => void;
   hasGeminiKey: boolean;
   onError: (msg: string) => void;
 }
@@ -36,6 +37,7 @@ const FILTER_STATUSES: ('all' | PipelineStatus)[] = [
 export const PipelineView: React.FC<PipelineViewProps> = ({
   initialProfessorId,
   initialPaperIds,
+  onConsumedInitial,
   hasGeminiKey,
   onError,
 }) => {
@@ -107,6 +109,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
   useEffect(() => {
     if (initialProfessorId !== null) {
       void selectProfessor(initialProfessorId, initialPaperIds);
+      onConsumedInitial?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialProfessorId]);
@@ -159,11 +162,17 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
 
   const handleCopy = async () => {
     const text = `Subject: ${subject}\n\n${body}`;
-    if (navigator.clipboard) {
-      await navigator.clipboard.writeText(text);
+    if (!navigator.clipboard?.writeText) {
+      onError('Clipboard access is unavailable in this browser context. Please copy manually.');
+      return;
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onError('Could not copy to clipboard. Please select and copy the text manually.');
+    }
   };
 
   const handleDownloadEml = async () => {

@@ -27,6 +27,16 @@ const STATUS_OPTIONS: PipelineStatus[] = [
   'archived',
 ];
 
+function safeHttpUrl(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
   professorId,
   hasGeminiKey,
@@ -229,6 +239,12 @@ export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
               </button>
             </div>
 
+            {detail.hydration_warning && (
+              <div className="banner" style={{ marginBottom: 0 }}>
+                <span>{detail.hydration_warning}</span>
+              </div>
+            )}
+
             {steps.length > 0 && (
               <div className="card" style={{ padding: '0.8rem 1rem' }}>
                 <div className="field-label" style={{ marginBottom: '0.4rem' }}>
@@ -365,15 +381,15 @@ export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
                 {detail.orcid && (
                   <a
                     className="btn btn-sm"
-                    href={`https://orcid.org/${detail.orcid}`}
+                    href={`https://orcid.org/${encodeURIComponent(detail.orcid)}`}
                     target="_blank"
                     rel="noreferrer"
                   >
                     <ExternalLink size={12} /> ORCID Profile
                   </a>
                 )}
-                {detail.scholar_url ? (
-                  <a className="btn btn-sm" href={detail.scholar_url} target="_blank" rel="noreferrer">
+                {safeHttpUrl(detail.scholar_url) ? (
+                  <a className="btn btn-sm" href={safeHttpUrl(detail.scholar_url)!} target="_blank" rel="noreferrer">
                     <ExternalLink size={12} /> Google Scholar
                   </a>
                 ) : (
@@ -386,8 +402,8 @@ export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
                     <ExternalLink size={12} /> Find on Scholar
                   </a>
                 )}
-                {detail.linkedin_url ? (
-                  <a className="btn btn-sm" href={detail.linkedin_url} target="_blank" rel="noreferrer">
+                {safeHttpUrl(detail.linkedin_url) ? (
+                  <a className="btn btn-sm" href={safeHttpUrl(detail.linkedin_url)!} target="_blank" rel="noreferrer">
                     <ExternalLink size={12} /> LinkedIn Profile
                   </a>
                 ) : (
@@ -400,8 +416,8 @@ export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
                     <ExternalLink size={12} /> Find on LinkedIn
                   </a>
                 )}
-                {detail.homepage_url ? (
-                  <a className="btn btn-sm" href={detail.homepage_url} target="_blank" rel="noreferrer">
+                {safeHttpUrl(detail.homepage_url) ? (
+                  <a className="btn btn-sm" href={safeHttpUrl(detail.homepage_url)!} target="_blank" rel="noreferrer">
                     <ExternalLink size={12} /> Lab / Homepage
                   </a>
                 ) : (
@@ -489,8 +505,8 @@ export const ProfessorDrawer: React.FC<ProfessorDrawerProps> = ({
                             {expandedPaperId === paper.id ? 'Hide Abstract' : 'Read Abstract'}
                           </button>
                         )}
-                        {paper.url && (
-                          <a href={paper.url} target="_blank" rel="noreferrer" style={{ fontSize: '0.82rem' }}>
+                        {safeHttpUrl(paper.url) && (
+                          <a href={safeHttpUrl(paper.url)!} target="_blank" rel="noreferrer" style={{ fontSize: '0.82rem' }}>
                             Open Paper <ExternalLink size={11} />
                           </a>
                         )}

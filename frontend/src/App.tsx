@@ -153,6 +153,10 @@ export default function App() {
           <PipelineView
             initialProfessorId={composerProfessorId}
             initialPaperIds={composerPaperIds}
+            onConsumedInitial={() => {
+              setComposerProfessorId(null);
+              setComposerPaperIds([]);
+            }}
             hasGeminiKey={Boolean(settings?.has_gemini_key)}
             onError={setErrorMsg}
           />

@@ -146,18 +146,22 @@ class OpenAlexClient:
             return cached
 
         req_params = {k: v for k, v in params.items() if v is not None}
+        req_headers = {"User-Agent": USER_AGENT}
         api_key = self.db.get_setting("openalex_api_key")
         if api_key:
-            req_params["api_key"] = api_key
+            req_headers["Authorization"] = f"Bearer {api_key.strip()}"
 
         owns_client = self._http_client is None
         client = self._http_client or httpx.AsyncClient(
             timeout=20.0,
             follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
         )
         try:
-            resp = await client.get(f"{OPENALEX_BASE_URL}{path}", params=req_params)
+            resp = await client.get(
+                f"{OPENALEX_BASE_URL}{path}",
+                params=req_params,
+                headers=req_headers,
+            )
         finally:
             if owns_client:
                 await client.aclose()
@@ -186,7 +190,11 @@ class OpenAlexClient:
         filters = ["country_code:US", "type:education"]
         target_state = state.strip().upper() if state and state.strip().upper() in US_STATES else None
         if target_state:
-            filters.append(f"geo.region:{US_STATES[target_state]}")
+            region_name = US_STATES[target_state]
+            if " " in region_name:
+                filters.append(f'geo.region:"{region_name}"')
+            else:
+                filters.append(f"geo.region:{region_name}")
         params: dict[str, Any] = {
             "filter": ",".join(filters),
             "per-page": min(max(per_page, 1), 50),
@@ -212,7 +220,6 @@ class OpenAlexClient:
         institution_id: str | None = None,
         institution_ids: list[str] | None = None,
         topic_query: str | None = None,
-        state: str | None = None,
         since_year: int = 2020,
         per_page: int = 50,
     ) -> list[dict[str, Any]]:

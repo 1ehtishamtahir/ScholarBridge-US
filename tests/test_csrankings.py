@@ -165,3 +165,14 @@ async def test_sync_fetches_institutions_csv_strips_dblp_suffix_handles_extra_co
         p = conn.execute("SELECT * FROM professors").fetchone()
         assert p["name"] == "Aaron Roth"  # trailing 0001 stripped
 
+
+def test_texas_tech_and_louisiana_tech_aliases_do_not_mangle():
+    # Audit #10
+    assert normalize_university_name("Texas Tech") == normalize_university_name(
+        "Texas Tech University"
+    )
+    assert normalize_university_name("Louisiana Tech") == normalize_university_name(
+        "Louisiana Tech University"
+    )
+
+

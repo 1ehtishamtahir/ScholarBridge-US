@@ -9,13 +9,6 @@ import httpx
 
 from backend.config import GEMINI_API_URL, USER_AGENT
 
-TEMPLATE_TYPES: tuple[str, ...] = (
-    "funded_phd_ms",
-    "research_assistantship",
-    "fellowship_supervision",
-    "follow_up",
-)
-
 
 def _salutation_name(full_name: str) -> str:
     cleaned = re.sub(r"^(?:Prof\.?|Professor|Dr\.?)\s+", "", (full_name or "").strip(), flags=re.IGNORECASE)
@@ -51,9 +44,17 @@ def _paper_reference_block(papers: list[dict[str, Any]], interest_summary: str |
     summary = (interest_summary or "").strip()
     if summary and not summary.startswith("Research interests have not been indexed"):
         short_area = summary.split(".")[0].strip()
+        prefix = "primary research areas include "
+        if short_area.lower().startswith(prefix):
+            areas = short_area[len(prefix):].strip()
+            return (
+                "your lab's research",
+                f"I have been following your group's work closely—especially your research in {areas}.",
+            )
+        lowered = short_area[0].lower() + short_area[1:] if len(short_area) > 1 else short_area
         return (
             "your lab's research",
-            f"I have been following your group's work closely—especially how {short_area[0].lower() + short_area[1:] if len(short_area) > 1 else short_area}.",
+            f"I have been following your group's work closely, particularly {lowered}.",
         )
     return (
         "your lab's research",

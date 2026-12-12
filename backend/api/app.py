@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import DEFAULT_DB_PATH, FRONTEND_DIST_DIR
+from backend.config import DEFAULT_DB_PATH, FRONTEND_DIST_DIR, USER_AGENT
 from backend.db import Database
 from backend.services.discovery import DiscoveryService
 from backend.services.enrichment import EnrichmentService
@@ -22,18 +24,36 @@ class AppServices:
     def __init__(self, db_path: Path | None = None) -> None:
         self.db = Database(db_path or DEFAULT_DB_PATH)
         self.db.init_schema()
-        self.openalex = OpenAlexClient(self.db)
+        self.http_client = httpx.AsyncClient(
+            timeout=20.0,
+            follow_redirects=True,
+            headers={"User-Agent": USER_AGENT},
+        )
+        self.openalex = OpenAlexClient(self.db, http_client=self.http_client)
         self.discovery = DiscoveryService(self.db, self.openalex)
-        self.enrichment = EnrichmentService(self.db, self.discovery)
+        self.enrichment = EnrichmentService(self.db, self.discovery, http_client=self.http_client)
+
+    async def aclose(self) -> None:
+        await self.http_client.aclose()
 
 
 def create_app(
     db_path: Path | None = None,
     static_dir: Path | None = FRONTEND_DIST_DIR,
 ) -> FastAPI:
+    services = AppServices(db_path=db_path)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            await services.aclose()
+
     app = FastAPI(
         title="US CS & Tech Scholarship Outreach Tool",
         version="1.0.0",
+        lifespan=lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -42,7 +62,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.state.services = AppServices(db_path=db_path)
+    app.state.services = services
 
     @app.exception_handler(OpenAlexRateLimitError)
     async def openalex_rate_limit_handler(
@@ -54,6 +74,17 @@ def create_app(
                 "detail": exc.message,
                 "remaining": exc.remaining,
                 "reset": exc.reset,
+            },
+        )
+
+    @app.exception_handler(httpx.HTTPError)
+    async def upstream_http_error_handler(
+        request: Request, exc: httpx.HTTPError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "detail": f"Upstream academic service request failed ({type(exc).__name__}). Please try again."
             },
         )
 

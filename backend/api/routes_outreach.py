@@ -225,7 +225,7 @@ async def download_draft_eml(request: Request, draft_id: int) -> Response:
         subject=draft["subject"],
         body=draft["body"],
     )
-    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", prof.get("name") or f"draft_{draft_id}").strip("_")
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", prof.get("name") or "").strip("_") or f"draft_{draft_id}"
     return Response(
         content=eml_bytes,
         media_type="message/rfc822",

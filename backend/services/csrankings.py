@@ -124,6 +124,11 @@ UNIVERSITY_ALIASES: dict[str, str] = {
     "smu": "southern methodist university",
     "iit": "illinois institute of technology",
     "stevens": "stevens institute of technology",
+    "texas tech": "texas tech university",
+    "louisiana tech": "louisiana tech university",
+    "michigan tech": "michigan technological university",
+    "tennessee tech": "tennessee technological university",
+    "montana tech": "montana technological university",
 }
 
 ORCID_RE = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
@@ -152,7 +157,6 @@ def normalize_university_name(name: str) -> str:
     # Expand common abbreviations anywhere in the institution name
     expanded = re.sub(r"\buniv\b", "university", without_the)
     expanded = re.sub(r"\binst\b", "institute", expanded)
-    expanded = re.sub(r"\btech\b", "technology", expanded) if expanded.endswith(" tech") else expanded
     return UNIVERSITY_ALIASES.get(expanded, expanded)
 
 

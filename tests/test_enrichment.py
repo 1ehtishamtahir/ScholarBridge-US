@@ -190,3 +190,83 @@ def test_prose_with_at_does_not_fabricate_emails_and_domain_normalizes_edu_subdo
     assert extract_domain("https://web.mit.edu/about") == "mit.edu"
     assert extract_domain("https://www.eecs.berkeley.edu/") == "berkeley.edu"
 
+
+@pytest.mark.asyncio
+async def test_ssrf_blocks_localhost_orcid_protects_csrankings_and_ddg_and_gemini_work(db):
+    # Audit #4, #6, #12
+    from backend.services.enrichment import is_safe_public_url
+    from backend.services.interests import synthesize_interests_with_gemini
+
+    assert is_safe_public_url("http://127.0.0.1:8000/api/settings") is False
+    assert is_safe_public_url("http://localhost/admin") is False
+    assert is_safe_public_url("http://169.254.169.254/latest/meta-data") is False
+    assert is_safe_public_url("http://192.168.1.1/") is False
+    assert is_safe_public_url("javascript:alert(1)") is False
+
+    # Seed verified CSRankings professor with real .edu homepage; ORCID has Twitter first
+    with db.connect() as conn:
+        u_id = conn.execute(
+            "INSERT INTO universities (openalex_id, name, normalized_name, homepage_url) VALUES ('I1', 'MIT', 'massachusetts institute of technology', 'https://web.mit.edu')"
+        ).lastrowid
+        csr_prov = json.dumps({"homepage_url": {"source": "csrankings", "url": "https://csrankings.org"}})
+        p_id = conn.execute(
+            """
+            INSERT INTO professors (source_type, openalex_id, university_id, name, normalized_name, homepage_url, provenance_json)
+            VALUES ('csrankings', 'A77', ?, 'Sam Prof', 'sam prof', 'https://people.csail.mit.edu/sam/', ?)
+            """,
+            (u_id, csr_prov),
+        ).lastrowid
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "api.openalex.org/works" in url:
+            return httpx.Response(200, json={"results": []})
+        if "pub.orcid.org/v3.0/expanded-search" in url:
+            return httpx.Response(200, json={"expanded-result": [{"orcid-id": "0000-0002-9999-8888"}]})
+        if "pub.orcid.org/v3.0/0000-0002-9999-8888" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "person": {
+                        "researcher-urls": {
+                            "researcher-url": [
+                                {"url": {"value": "https://twitter.com/samprof"}},
+                                {"url": {"value": "https://github.com/samprof"}},
+                            ]
+                        }
+                    }
+                },
+            )
+        if "people.csail.mit.edu" in url:
+            return httpx.Response(200, text="<html><body>sam@csail.mit.edu</body></html>", headers={"content-type": "text/html"})
+        if "html.duckduckgo.com" in url:
+            return httpx.Response(
+                200,
+                text='<a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fcs.mit.edu%2F~other">Other</a>',
+                headers={"content-type": "text/html"},
+            )
+        if "generativelanguage.googleapis.com" in url:
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "Focuses on distributed systems."}]}}]},
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        oa = OpenAlexClient(db, http_client=http_client)
+        discovery = DiscoveryService(db, oa)
+        enricher = EnrichmentService(db, discovery, http_client=http_client)
+        res = await enricher.enrich_professor(p_id)
+        ddg_urls = await enricher._discover_homepage_via_ddg(http_client, "Other", "MIT", "mit.edu")
+        gem_summary = await synthesize_interests_with_gemini(
+            "Sam Prof", [{"name": "Systems", "count": 3}], [], api_key="fake-key", http_client=http_client
+        )
+
+    # CSRankings .edu homepage must NOT be overwritten by ORCID twitter/github URL
+    assert res["professor"]["homepage_url"] == "https://people.csail.mit.edu/sam/"
+    assert res["professor"]["orcid"] == "0000-0002-9999-8888"
+    assert res["professor"]["email"] == "sam@csail.mit.edu"
+    assert ddg_urls == ["https://cs.mit.edu/~other"]
+    assert gem_summary == "Focuses on distributed systems."
+
+

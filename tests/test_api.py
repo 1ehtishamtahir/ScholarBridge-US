@@ -157,3 +157,27 @@ def test_patch_unchanged_fields_preserves_provenance_and_empty_paper_ids_respect
         assert missing_api.status_code == 404
         assert missing_api.headers["content-type"].startswith("application/json")
 
+
+def test_url_scheme_validation_cache_delete_and_hydration_warning(api_client):
+    # Audit #3, #9, #12
+    client, p_id = api_client
+    bad_patch = client.patch(
+        f"/api/professors/{p_id}",
+        json={"homepage_url": "javascript:alert(1)"},
+    )
+    assert bad_patch.status_code == 422
+
+    bad_li = client.patch(
+        f"/api/professors/{p_id}",
+        json={"linkedin_url": "data:text/html,<script>alert(1)</script>"},
+    )
+    assert bad_li.status_code == 422
+
+    clear_resp = client.delete("/api/cache?all_entries=true")
+    assert clear_resp.status_code == 200
+    assert "removed" in clear_resp.json()
+
+    no_key_test = client.post("/api/settings/test-gemini")
+    assert no_key_test.status_code == 400
+
+

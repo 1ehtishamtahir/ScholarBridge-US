@@ -10,6 +10,7 @@ from backend.services.interests import (
     synthesize_interests_deterministic,
     synthesize_interests_with_gemini,
 )
+from backend.services.openalex import OpenAlexRateLimitError
 
 router = APIRouter(prefix="/api/professors", tags=["professors"])
 
@@ -38,19 +39,13 @@ def _attach_draft_urls(detail: dict) -> dict:
 @router.post("/batch-enrich")
 async def batch_enrich_professors(request: Request, body: BatchEnrichRequest) -> dict:
     services = request.app.state.services
-    if len(body.professor_ids) > 20:
-        raise HTTPException(
-            status_code=400,
-            detail="Batch enrichment is limited to at most 20 professors at a time.",
-        )
-    results = []
-    for pid in body.professor_ids:
-        try:
-            res = await services.enrichment.enrich_professor(pid)
+    try:
+        results = await services.enrichment.batch_enrich(body.professor_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for res in results:
+        if "professor" in res:
             res["professor"] = _attach_draft_urls(res["professor"])
-            results.append(res)
-        except ValueError as exc:
-            results.append({"professor_id": pid, "error": str(exc)})
     return {"results": results, "count": len(results)}
 
 
@@ -61,6 +56,7 @@ async def get_professor_detail(request: Request, professor_id: int) -> dict:
     if not row:
         raise HTTPException(status_code=404, detail="Professor not found")
 
+    hydration_warning: str | None = None
     # Auto-hydrate OpenAlex papers/topics if none cached yet
     papers = services.db.get_professor_papers(professor_id)
     if not papers:
@@ -76,10 +72,14 @@ async def get_professor_detail(request: Request, professor_id: int) -> dict:
                         "UPDATE professors SET interest_summary = ? WHERE id = ?",
                         (summary, professor_id),
                     )
+        except OpenAlexRateLimitError as exc:
+            hydration_warning = exc.message
         except Exception:
-            pass
+            hydration_warning = "Could not load papers from OpenAlex right now. Click 'Enrich Contact Info' to retry."
 
     detail = services.enrichment.build_professor_detail(professor_id)
+    if hydration_warning:
+        detail["hydration_warning"] = hydration_warning
     return _attach_draft_urls(detail)
 
 

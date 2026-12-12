@@ -190,3 +190,23 @@ async def test_gemini_draft_passes_key_in_header_not_query_param():
     assert "super-secret-gemini-key" not in seen["query"]
     assert seen["header"] == "super-secret-gemini-key"
 
+
+def test_zero_paper_fallback_grammar_and_eml_newline_sanitization():
+    # Audit #5 & #8
+    draft = generate_template_draft(
+        professor={
+            "name": "Jane Doe",
+            "university_name": "MIT",
+            "interest_summary": "Primary research areas include Machine Learning, Computer Vision.",
+        },
+        papers=[],
+        student={"full_name": "Ali"},
+    )
+    assert "especially how primary research areas include" not in draft["body"].lower()
+    assert "Machine Learning, Computer Vision" in draft["body"]
+
+    eml = build_eml_bytes("prof@mit.edu\r\n", "student@example.com\n", "Line 1\nLine 2", "Body text")
+    assert b"To: prof@mit.edu" in eml
+    assert b"Subject: Line 1 Line 2" in eml
+
+

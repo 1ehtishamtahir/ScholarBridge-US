@@ -23,6 +23,10 @@ CSV_COLUMNS = [
 ]
 
 
+def _sanitize_header(value: str | None) -> str:
+    return " ".join((value or "").replace("\r", " ").replace("\n", " ").split())
+
+
 def build_eml_bytes(
     to_email: str | None,
     from_email: str | None,
@@ -30,10 +34,11 @@ def build_eml_bytes(
     body: str,
 ) -> bytes:
     msg = EmailMessage()
-    msg["To"] = (to_email or "").strip()
-    if from_email and from_email.strip():
-        msg["From"] = from_email.strip()
-    msg["Subject"] = subject
+    msg["To"] = _sanitize_header(to_email)
+    clean_from = _sanitize_header(from_email)
+    if clean_from:
+        msg["From"] = clean_from
+    msg["Subject"] = _sanitize_header(subject)
     msg["X-Unsent"] = "1"
     msg.set_content(body)
     return msg.as_bytes()

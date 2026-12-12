@@ -44,7 +44,13 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   useEffect(() => {
     api
       .getProfile()
-      .then((p) => setProfile({ ...EMPTY_PROFILE, ...p }))
+      .then((p) =>
+        setProfile({
+          ...EMPTY_PROFILE,
+          ...p,
+          target_degree: p.target_degree || EMPTY_PROFILE.target_degree,
+        })
+      )
       .catch((err) => onError(err instanceof Error ? err.message : 'Failed to load profile'));
   }, [onError]);
 
@@ -128,7 +134,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '1.25rem', alignItems: 'start' }}>
+    <div className="settings-layout">
       <form className="card" onSubmit={handleSaveProfile}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem' }}>
           <div>

@@ -452,6 +452,13 @@ button, input, select, textarea {
   gap: 0.85rem;
 }
 
+.settings-layout {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
 .muted {
   color: var(--ink-muted);
   font-size: 0.86rem;
@@ -469,6 +476,7 @@ button, input, select, textarea {
   .discover-layout,
   .pipeline-layout,
   .composer-split,
+  .settings-layout,
   .filter-grid,
   .contact-grid,
   .form-grid-2 {

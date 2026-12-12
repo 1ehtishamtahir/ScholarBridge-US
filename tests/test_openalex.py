@@ -146,3 +146,24 @@ async def test_state_search_uses_geo_region_filter_and_does_not_leak_other_state
     assert any("geo.region%3AMassachusetts" in u or "geo.region:Massachusetts" in u for u in seen_urls)
     assert res == []  # Out-of-state Texas result must NOT leak when state="MA"
 
+
+@pytest.mark.asyncio
+async def test_multi_word_state_is_quoted_and_key_sent_in_bearer_header(db):
+    # Audit #1 & #2
+    db.set_setting("openalex_api_key", "oa-secret-bearer-key")
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json={"results": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        oa = OpenAlexClient(db, http_client=http_client)
+        await oa.search_us_universities(query="", state="NY")
+
+    assert 'geo.region%3A%22New+York%22' in seen["url"] or 'geo.region:"New York"' in seen["url"]
+    assert "oa-secret-bearer-key" not in seen["url"]
+    assert seen["auth"] == "Bearer oa-secret-bearer-key"
+
+

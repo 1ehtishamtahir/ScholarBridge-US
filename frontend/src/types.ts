@@ -99,6 +99,7 @@ export interface ProfessorDetail extends ProfessorSummary {
   papers: Paper[];
   drafts: EmailDraft[];
   fallback_links: FallbackSearchLinks;
+  hydration_warning?: string | null;
 }
 
 export interface EnrichmentStep {

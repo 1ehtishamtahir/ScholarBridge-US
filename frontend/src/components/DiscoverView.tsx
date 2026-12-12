@@ -192,7 +192,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             <input
               type="checkbox"
               checked={likelyFacultyOnly}
-              onChange={(e) => setLikelyFacultyOnly(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setLikelyFacultyOnly(next);
+                if (mode === 'university' && selectedUniv) {
+                  void loadUniversityFaculty(selectedUniv, sourceMode, univKeyword, next);
+                }
+              }}
             />
             Likely Faculty Only (filters OpenAlex students/postdocs)
           </label>

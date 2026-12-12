@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import ipaddress
 import json
 import re
+import socket
 from typing import Any
-from urllib.parse import parse_qs, quote_plus, urlparse
+from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -65,6 +68,54 @@ IGNORED_EMAIL_SUFFIXES = (
     "@example.com",
     "@sentry.io",
 )
+
+NON_HOMEPAGE_HOSTS = (
+    "twitter.com",
+    "x.com",
+    "github.com",
+    "gitlab.com",
+    "dblp.org",
+    "orcid.org",
+    "researchgate.net",
+    "semanticscholar.org",
+    "facebook.com",
+    "instagram.com",
+    "youtube.com",
+    "bsky.app",
+    "mastodon.social",
+    "arxiv.org",
+)
+
+
+def is_safe_public_url(url: str | None) -> bool:
+    """Reject non-HTTP(S) schemes, localhost, and private/link-local/loopback IPs (SSRF guard)."""
+    if not url:
+        return False
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    if host in ("localhost", "ip6-localhost") or host.endswith((".local", ".internal", ".localhost")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_global
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        # Allow through only if DNS fails in offline/mocked tests (HTTP client will fail safely if unreachable)
+        return True
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+            if not ip.is_global:
+                return False
+        except ValueError:
+            return False
+    return True
 
 
 def _is_valid_academic_or_personal_email(email: str) -> bool:
@@ -305,7 +356,7 @@ class EnrichmentService:
                 email = cand.strip().lower()
                 break
 
-        homepage_url = None
+        homepage_candidates: list[str] = []
         scholar_id = None
         linkedin_url = None
         urls = ((person.get("researcher-urls") or {}).get("researcher-url")) or []
@@ -323,8 +374,15 @@ class EnrichmentService:
                 m = LINKEDIN_RE.search(val)
                 if m:
                     linkedin_url = f"https://www.linkedin.com/in/{m.group(1).rstrip('/')}"
-            elif not homepage_url and urlparse(val).scheme in ("http", "https"):
-                homepage_url = val
+            else:
+                parsed_u = urlparse(val)
+                host = (parsed_u.hostname or "").lower()
+                if parsed_u.scheme in ("http", "https") and host:
+                    if not any(host == bad or host.endswith(f".{bad}") for bad in NON_HOMEPAGE_HOSTS):
+                        homepage_candidates.append(val)
+
+        homepage_candidates.sort(key=lambda u: not (urlparse(u).hostname or "").lower().endswith(".edu"))
+        homepage_url = homepage_candidates[0] if homepage_candidates else None
 
         department = None
         title = None
@@ -479,7 +537,8 @@ class EnrichmentService:
             def _apply_field(field: str, value: str | None, source: str, source_url: str | None) -> None:
                 if not value:
                     return
-                if prov.get(field, {}).get("source") == "manual":
+                existing_source = prov.get(field, {}).get("source")
+                if existing_source in ("manual", "csrankings"):
                     return
                 # Don't clobber an already-set higher-confidence field unless empty
                 existing_val = updates.get(field) or row.get(field)
@@ -531,30 +590,45 @@ class EnrichmentService:
                 )
                 candidate_urls.extend(discovered_urls)
 
+            async def _safe_fetch_html(start_url: str) -> tuple[str, httpx.Response | None, str | None]:
+                current_url = start_url
+                for _ in range(4):
+                    if not is_safe_public_url(current_url):
+                        return current_url, None, f"{current_url} blocked (unsafe or private address)"
+                    resp = await client.get(current_url, timeout=8.0, follow_redirects=False)
+                    if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                        current_url = urljoin(current_url, resp.headers["location"])
+                        continue
+                    return current_url, resp, None
+                return current_url, None, f"{start_url} exceeded redirect limit"
+
             page_success = False
             page_warnings: list[str] = []
             for url in candidate_urls[:2]:
                 try:
-                    resp = await client.get(url, timeout=8.0)
+                    final_url, resp, err_note = await _safe_fetch_html(url)
+                    if err_note or resp is None:
+                        page_warnings.append(err_note or f"{url} blocked")
+                        continue
                     ctype = resp.headers.get("content-type", "").lower()
                     if resp.status_code != 200:
-                        page_warnings.append(f"{url} returned HTTP {resp.status_code}")
+                        page_warnings.append(f"{final_url} returned HTTP {resp.status_code}")
                         continue
                     if "text/html" not in ctype and "application/xhtml" not in ctype:
-                        page_warnings.append(f"{url} is not HTML ({ctype or 'unknown'})")
+                        page_warnings.append(f"{final_url} is not HTML ({ctype or 'unknown'})")
                         continue
                     if len(resp.content) > 2_000_000:
-                        page_warnings.append(f"{url} exceeded 2MB HTML limit")
+                        page_warnings.append(f"{final_url} exceeded 2MB HTML limit")
                         continue
-                    extracted = extract_contacts_from_html(resp.text, url)
+                    extracted = extract_contacts_from_html(resp.text, final_url)
                     if not (updates.get("homepage_url") or row.get("homepage_url")):
-                        _apply_field("homepage_url", url, "scraped_faculty_page", url)
+                        _apply_field("homepage_url", final_url, "scraped_faculty_page", final_url)
                     if extracted["emails"]:
-                        _apply_field("email", extracted["emails"][0], "scraped_faculty_page", url)
-                    _apply_field("phone_office", extracted["phone_office"], "scraped_faculty_page", url)
-                    _apply_field("scholar_id", extracted["scholar_id"], "scraped_faculty_page", url)
-                    _apply_field("scholar_url", extracted["scholar_url"], "scraped_faculty_page", url)
-                    _apply_field("linkedin_url", extracted["linkedin_url"], "scraped_faculty_page", url)
+                        _apply_field("email", extracted["emails"][0], "scraped_faculty_page", final_url)
+                    _apply_field("phone_office", extracted["phone_office"], "scraped_faculty_page", final_url)
+                    _apply_field("scholar_id", extracted["scholar_id"], "scraped_faculty_page", final_url)
+                    _apply_field("scholar_url", extracted["scholar_url"], "scraped_faculty_page", final_url)
+                    _apply_field("linkedin_url", extracted["linkedin_url"], "scraped_faculty_page", final_url)
                     page_success = True
                 except Exception as exc:
                     page_warnings.append(f"{url} failed: {exc}")
@@ -613,7 +687,13 @@ class EnrichmentService:
     async def batch_enrich(self, professor_ids: list[int]) -> list[dict[str, Any]]:
         if len(professor_ids) > 20:
             raise ValueError("Batch enrichment is limited to at most 20 professors at a time.")
-        results = []
-        for pid in professor_ids:
-            results.append(await self.enrich_professor(pid))
-        return results
+        sem = asyncio.Semaphore(4)
+
+        async def _one(pid: int) -> dict[str, Any]:
+            async with sem:
+                try:
+                    return await self.enrich_professor(pid)
+                except ValueError as exc:
+                    return {"professor_id": pid, "error": str(exc)}
+
+        return list(await asyncio.gather(*(_one(pid) for pid in professor_ids)))

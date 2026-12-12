@@ -192,4 +192,39 @@ describe('ScholarBridge US App', () => {
     const gmailLink = screen.getByRole('link', { name: /Open in Gmail/i });
     expect(gmailLink.getAttribute('href')).toContain('Live%20Edited%20Subject');
   });
+
+  it('defaults empty target_degree to MS in Profile & Settings instead of saving empty string', async () => {
+    // Audit #7
+    const origFetch = globalThis.fetch;
+    let savedBody: Record<string, unknown> | null = null;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/profile') && init?.method === 'PUT') {
+        savedBody = JSON.parse(String(init.body));
+        return new Response(JSON.stringify(savedBody), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/profile')) {
+        return new Response(
+          JSON.stringify({ full_name: 'Student A', target_degree: '' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return origFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Profile & Settings/i }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Student A')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save Profile/i }));
+    await waitFor(() => {
+      expect(savedBody).not.toBeNull();
+      expect(savedBody?.target_degree).toBe('MS');
+    });
+  });
 });

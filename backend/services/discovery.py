@@ -59,22 +59,23 @@ class DiscoveryService:
         self.db = db
         self.openalex = openalex
 
-    def _upsert_university(self, item: dict[str, Any]) -> int:
+    def _upsert_university(self, item: dict[str, Any], conn=None) -> int:
         name = (item.get("name") or "").strip()
         norm = normalize_university_name(name)
         oa_id = short_openalex_id(item.get("openalex_id"))
-        with self.connect_db() as conn:
+
+        def _do(c) -> int:
             existing = None
             if oa_id:
-                existing = conn.execute(
+                existing = c.execute(
                     "SELECT * FROM universities WHERE openalex_id = ?", (oa_id,)
                 ).fetchone()
             if existing is None and norm:
-                existing = conn.execute(
+                existing = c.execute(
                     "SELECT * FROM universities WHERE normalized_name = ?", (norm,)
                 ).fetchone()
             if existing:
-                conn.execute(
+                c.execute(
                     """
                     UPDATE universities SET
                         openalex_id = COALESCE(?, openalex_id),
@@ -100,7 +101,7 @@ class DiscoveryService:
                     ),
                 )
                 return existing["id"]
-            cur = conn.execute(
+            cur = c.execute(
                 """
                 INSERT INTO universities (
                     openalex_id, ror, name, normalized_name, state, city, homepage_url, works_count
@@ -119,8 +120,10 @@ class DiscoveryService:
             )
             return cur.lastrowid
 
-    def connect_db(self):
-        return self.db.connect()
+        if conn is not None:
+            return _do(conn)
+        with self.db.connect() as c:
+            return _do(c)
 
     async def search_universities(
         self,
@@ -128,14 +131,16 @@ class DiscoveryService:
         state: str | None = None,
         limit: int = 30,
     ) -> list[dict[str, Any]]:
-        # Augment local DB from OpenAlex when querying or browsing by state
+        # Augment local DB from OpenAlex in one batched transaction
         if query.strip() or state:
             remote = await self.openalex.search_us_universities(
                 query=query, state=state, per_page=min(limit, 30)
             )
-            for item in remote:
-                if item.get("name"):
-                    self._upsert_university(item)
+            if remote:
+                with self.db.connect() as conn:
+                    for item in remote:
+                        if item.get("name"):
+                            self._upsert_university(item, conn=conn)
 
         norm_q = normalize_university_name(query) if query.strip() else ""
         sql = """
@@ -186,6 +191,7 @@ class DiscoveryService:
         topics: list[dict[str, Any]],
         works_count: int = 0,
         cited_by_count: int = 0,
+        conn=None,
     ) -> int:
         short_aid = short_openalex_id(author_id)
         clean_orcid = (
@@ -196,18 +202,18 @@ class DiscoveryService:
         norm_name = normalize_person_name(name)
         now = utc_now_iso()
 
-        with self.db.connect() as conn:
+        def _do(c) -> int:
             existing = None
             if short_aid:
-                existing = conn.execute(
+                existing = c.execute(
                     "SELECT * FROM professors WHERE openalex_id = ?", (short_aid,)
                 ).fetchone()
             if existing is None and clean_orcid:
-                existing = conn.execute(
+                existing = c.execute(
                     "SELECT * FROM professors WHERE orcid = ?", (clean_orcid,)
                 ).fetchone()
             if existing is None and university_id is not None:
-                existing = conn.execute(
+                existing = c.execute(
                     "SELECT * FROM professors WHERE university_id = ? AND normalized_name = ?",
                     (university_id, norm_name),
                 ).fetchone()
@@ -215,7 +221,7 @@ class DiscoveryService:
             if existing:
                 existing_topics = json.loads(existing["topics_json"] or "[]")
                 merged_topics = existing_topics if existing_topics else topics
-                conn.execute(
+                c.execute(
                     """
                     UPDATE professors SET
                         openalex_id = COALESCE(openalex_id, ?),
@@ -245,7 +251,7 @@ class DiscoveryService:
             prov: dict[str, Any] = {}
             if clean_orcid:
                 prov["orcid"] = {"source": "openalex", "url": f"https://openalex.org/{short_aid}"}
-            cur = conn.execute(
+            cur = c.execute(
                 """
                 INSERT INTO professors (
                     source_type, openalex_id, university_id, name, normalized_name,
@@ -269,6 +275,11 @@ class DiscoveryService:
                 ),
             )
             return cur.lastrowid
+
+        if conn is not None:
+            return _do(conn)
+        with self.db.connect() as c:
+            return _do(c)
 
     def _extract_authors_from_works(
         self,
@@ -484,7 +495,6 @@ class DiscoveryService:
             institution_id=inst_oa_id,
             institution_ids=state_inst_ids,
             topic_query=clean_topic,
-            state=state,
             per_page=50,
         )
         oa_authors = self._extract_authors_from_works(
@@ -496,36 +506,43 @@ class DiscoveryService:
 
         profs: list[dict[str, Any]] = []
         seen_ids: set[int] = set()
+        candidate_pids: list[int] = []
 
-        for author in oa_authors:
-            inst_raw = author["institution"]
-            inst_name = inst_raw.get("display_name") or ""
-            univ_id = (
-                university_id
-                if university_id is not None
-                else (
-                    self._upsert_university(
-                        {
-                            "openalex_id": inst_raw.get("id"),
-                            "ror": inst_raw.get("ror"),
-                            "name": inst_name,
-                        }
+        with self.db.connect() as conn:
+            for author in oa_authors:
+                inst_raw = author["institution"]
+                inst_name = inst_raw.get("display_name") or ""
+                univ_id = (
+                    university_id
+                    if university_id is not None
+                    else (
+                        self._upsert_university(
+                            {
+                                "openalex_id": inst_raw.get("id"),
+                                "ror": inst_raw.get("ror"),
+                                "name": inst_name,
+                            },
+                            conn=conn,
+                        )
+                        if inst_name
+                        else None
                     )
-                    if inst_name
-                    else None
                 )
-            )
-            pid = self._upsert_openalex_author(
-                author_id=author["openalex_id"],
-                name=author["name"],
-                university_id=univ_id,
-                orcid=author["orcid"],
-                topics=author["top_topics"],
-                works_count=author["paper_count"],
-                cited_by_count=author["cited_sum"],
-            )
-            if pid in seen_ids:
-                continue
+                pid = self._upsert_openalex_author(
+                    author_id=author["openalex_id"],
+                    name=author["name"],
+                    university_id=univ_id,
+                    orcid=author["orcid"],
+                    topics=author["top_topics"],
+                    works_count=author["paper_count"],
+                    cited_by_count=author["cited_sum"],
+                    conn=conn,
+                )
+                if pid not in seen_ids:
+                    seen_ids.add(pid)
+                    candidate_pids.append(pid)
+
+        for pid in candidate_pids:
             row = self.db.get_professor_row(pid)
             if not row:
                 continue
@@ -533,7 +550,6 @@ class DiscoveryService:
                 continue
             if state and (row.get("university_state") or "").upper() != state.strip().upper():
                 continue
-            seen_ids.add(pid)
             profs.append(format_professor_summary(row))
             if len(profs) >= limit:
                 break
